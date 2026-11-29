@@ -29,6 +29,30 @@ generic success/failure status and never displays passwords, tokens, or
 connection details. Re-running for the same already-promoted account is
 idempotent and reports that no change was made.
 
+## Password reset
+
+The promotion script does not change passwords. There is no public password
+reset endpoint or temporary reset link. To reset the password for the existing
+Super Admin from a trusted operator environment, set all three temporary
+values shown below, run the command, and remove the environment variables
+afterward:
+
+```powershell
+$env:SUPER_ADMIN_RESET_EMAIL = "your-existing-super-admin@example.com"
+$env:SUPER_ADMIN_RESET_PASSWORD = "a-temporary-password-at-least-8-characters"
+$env:SUPER_ADMIN_RESET_CONFIRM = "RESET_SUPER_ADMIN_PASSWORD"
+npm run reset-super-admin-password
+Remove-Item Env:SUPER_ADMIN_RESET_EMAIL
+Remove-Item Env:SUPER_ADMIN_RESET_PASSWORD
+Remove-Item Env:SUPER_ADMIN_RESET_CONFIRM
+```
+
+The command updates only the existing Super Admin account, hashes the
+temporary password with bcrypt cost 12, and increments `authVersion` so
+existing sessions expire. It does not print credentials or hashes. Change the
+temporary password after the first successful login if the operator shared it
+with the account owner.
+
 ## API endpoints
 
 All endpoints below are mounted under `/api`. Except for the separate sign-in

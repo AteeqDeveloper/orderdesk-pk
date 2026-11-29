@@ -11,6 +11,7 @@ import User from "../models/user.js";
 import SuperAdminAuditLog from "../models/SuperAdminAuditLog.js";
 import mongoose from "mongoose";
 import { promoteExistingSuperAdmin } from "../scripts/promoteSuperAdmin.js";
+import { resetExistingSuperAdminPassword } from "../scripts/resetSuperAdminPassword.js";
 import authRoutes from "../routes/authRoutes.js";
 import superAdminRoutes from "../routes/superAdminRoutes.js";
 import superAdminMiddleware from "../middleware/superAdminMiddleware.js";
@@ -307,4 +308,55 @@ test("seed promotion rejects absent accounts without assigning a role", async (t
     promoteExistingSuperAdmin("missing@example.com"),
     /No existing account matches/
   );
+});
+
+test("operator password reset hashes correctly and invalidates sessions", async (t) => {
+  const originals = {
+    connect: mongoose.connect,
+    disconnect: mongoose.disconnect,
+    findOne: User.findOne,
+    updateOne: User.updateOne,
+    mongoUri: process.env.MONGO_URI,
+  };
+  t.after(() => {
+    mongoose.connect = originals.connect;
+    mongoose.disconnect = originals.disconnect;
+    User.findOne = originals.findOne;
+    User.updateOne = originals.updateOne;
+    if (originals.mongoUri === undefined) delete process.env.MONGO_URI;
+    else process.env.MONGO_URI = originals.mongoUri;
+  });
+
+  process.env.MONGO_URI = "mongodb://test.invalid/orderdesk";
+  const target = {
+    _id: "65a000000000000000000011",
+    role: "super_admin",
+    status: "active",
+  };
+  let selectedEmail;
+  let updated;
+
+  mongoose.connect = async () => ({});
+  mongoose.disconnect = async () => {};
+  User.findOne = (filter) => {
+    selectedEmail = filter.email;
+    return { select: async () => target };
+  };
+  User.updateOne = async (...args) => {
+    updated = args;
+    return { modifiedCount: 1 };
+  };
+
+  const result = await resetExistingSuperAdminPassword({
+    email: "  SuperAdmin@Example.com ",
+    password: "Temporary-Test-Password-123",
+    confirmation: "RESET_SUPER_ADMIN_PASSWORD",
+  });
+
+  assert.equal(result.passwordReset, true);
+  assert.equal(selectedEmail, "superadmin@example.com");
+  assert.equal(updated[0]._id, target._id);
+  assert.equal(updated[1].$set.password.length > 20, true);
+  assert.equal(await bcrypt.compare("Temporary-Test-Password-123", updated[1].$set.password), true);
+  assert.equal(updated[1].$inc.authVersion, 1);
 });
