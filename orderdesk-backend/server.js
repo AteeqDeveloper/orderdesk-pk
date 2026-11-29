@@ -1,18 +1,30 @@
+
+import dns from "node:dns";
+
+// Configure DNS BEFORE starting MongoDB connection
+dns.setServers(["8.8.8.8", "1.1.1.1"]);
+
+console.log("DNS Servers Configured:", dns.getServers());
+
 import "./config/loadEnv.js";
 import express from "express";
 import cors from "cors";
+import mongoose from "mongoose";
+
 import {
   createCorsOptions,
   createCorsOriginGuard,
   getTrustedFrontendOrigins,
 } from "./config/corsConfig.js";
+
 import connectDB from "./config/db.js";
 import LoginRateLimit from "./models/LoginRateLimit.js";
+
 import {
   parseTrustedProxyHops,
   validateProductionEnvironment,
 } from "./config/securityConfig.js";
-import mongoose from "mongoose";
+
 import authRoutes from "./routes/authRoutes.js";
 import productRoutes from "./routes/productRoutes.js";
 import customerRoutes from "./routes/customerRoutes.js";
@@ -25,34 +37,45 @@ import dataManagementRoutes from "./routes/dataManagementRoutes.js";
 import uploadRoutes from "./routes/uploadRoutes.js";
 import subscriptionRoutes from "./routes/subscriptionRoutes.js";
 import superAdminRoutes from "./routes/superAdminRoutes.js";
+
 import { initializeAuthSecurity } from "./controllers/authcontroller.js";
+
 import {
   ensureDefaultSubscriptionPlans,
   expireSubscriptions,
 } from "./utils/subscriptionService.js";
 
-//initialize express app
+// Initialize Express app
 const app = express();
+
+// Startup configuration
 let startupConfigurationError;
 let trustedFrontendOrigins = [];
 let trustedProxyHops = 0;
+
 try {
   trustedFrontendOrigins = getTrustedFrontendOrigins();
 } catch (error) {
   startupConfigurationError = error;
 }
+
 try {
-  trustedProxyHops = parseTrustedProxyHops(process.env.TRUST_PROXY_HOPS);
+  trustedProxyHops = parseTrustedProxyHops(
+    process.env.TRUST_PROXY_HOPS
+  );
 } catch (error) {
   startupConfigurationError ||= error;
 }
-app.set("trust proxy", trustedProxyHops);
 
+app.set("trust proxy", trustedProxyHops);
 
 // Middleware
 app.use(createCorsOriginGuard(trustedFrontendOrigins));
 app.use(cors(createCorsOptions(trustedFrontendOrigins)));
+
 app.use(express.json());
+
+// API Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/customers", customerRoutes);
@@ -66,10 +89,20 @@ app.use("/api/uploads", uploadRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);
 app.use("/api/super-admin", superAdminRoutes);
 
+// Health Check
 app.get("/health", (_req, res) => {
-  const databaseStates = ["disconnected", "connected", "connecting", "disconnecting"];
-  const database = databaseStates[mongoose.connection.readyState] || "unknown";
+  const databaseStates = [
+    "disconnected",
+    "connected",
+    "connecting",
+    "disconnecting",
+  ];
+
+  const database =
+    databaseStates[mongoose.connection.readyState] || "unknown";
+
   const healthy = database === "connected";
+
   res.status(healthy ? 200 : 503).json({
     success: healthy,
     status: healthy ? "ok" : "degraded",
@@ -77,44 +110,64 @@ app.get("/health", (_req, res) => {
   });
 });
 
-// Root route
-app.get("/", (req, res) => {
+// Root Route
+app.get("/", (_req, res) => {
   res.json({
     message: "OrderDesk PK API is running",
   });
 });
 
+// Global Error Handler
 app.use((error, _req, res, next) => {
   if (res.headersSent) return next(error);
-  console.error("Request middleware failed:", error?.name || "UnknownError");
+
+  console.error(
+    "Request middleware failed:",
+    error?.name || "UnknownError"
+  );
+
   return res.status(500).json({
     success: false,
     message: "Internal server error.",
   });
 });
 
+// Server Configuration
 const PORT = process.env.PORT || 5000;
+
 const cloudinaryEnvVariables = [
   "CLOUDINARY_CLOUD_NAME",
   "CLOUDINARY_API_KEY",
   "CLOUDINARY_API_SECRET",
 ];
 
+// Start Server
 const startServer = async () => {
   try {
+    console.log("Starting OrderDesk PK API...");
+
+    // Validate environment
     validateProductionEnvironment(process.env);
-    if (startupConfigurationError) throw startupConfigurationError;
+
+    if (startupConfigurationError) {
+      throw startupConfigurationError;
+    }
+
+    // Initialize authentication security
     await initializeAuthSecurity();
 
-    const missingCloudinaryVariables = cloudinaryEnvVariables.filter((name) => {
-      const val = process.env[name]?.trim();
-      return (
-        !val ||
-        val === "your_cloud_name" ||
-        val === "your_api_key" ||
-        val === "your_api_secret"
-      );
-    });
+    // Check Cloudinary configuration
+    const missingCloudinaryVariables =
+      cloudinaryEnvVariables.filter((name) => {
+        const val = process.env[name]?.trim();
+
+        return (
+          !val ||
+          val === "your_cloud_name" ||
+          val === "your_api_key" ||
+          val === "your_api_secret"
+        );
+      });
 
     if (missingCloudinaryVariables.length > 0) {
       console.warn(
@@ -124,28 +177,49 @@ const startServer = async () => {
       );
     }
 
+    // Connect MongoDB
+    console.log("Connecting to MongoDB...");
+
     await connectDB();
+
+    console.log("MongoDB connected successfully!");
+
+    // Initialize login rate limits
     await LoginRateLimit.init();
+
+    // Initialize subscription plans
     await ensureDefaultSubscriptionPlans();
+
+    // Expire old subscriptions
     await expireSubscriptions();
 
+    // Subscription lifecycle timer
     const subscriptionLifecycleTimer = setInterval(() => {
       expireSubscriptions().catch((error) => {
-        console.error("Subscription expiration check failed:", error.message);
+        console.error(
+          "Subscription expiration check failed:",
+          error.message
+        );
       });
     }, 5 * 60 * 1000);
+
     subscriptionLifecycleTimer.unref();
 
+    // Start Express server
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
+      console.log(`Health check: http://localhost:${PORT}/health`);
     });
+
   } catch (error) {
     const message = /^(JWT_SECRET|FRONTEND_ORIGINS|TRUST_PROXY_HOPS)/.test(
       error.message || ""
     )
       ? error.message
       : "Startup failed. Check backend configuration; sensitive details were omitted.";
+
     console.error("Failed to start server:", message);
+
     process.exit(1);
   }
 };
