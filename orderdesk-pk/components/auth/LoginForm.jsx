@@ -111,6 +111,15 @@ export default function LoginForm() {
       <Button type="submit" className="w-full" loading={loading}>
         Log in
       </Button>
+      <p className="text-center text-sm text-slate-600">
+        Super Admin?{" "}
+        <Link
+          href="/super-admin/login"
+          className="font-medium text-brand-700 hover:text-brand-800"
+        >
+          Sign in here
+        </Link>
+      </p>
     </form>
   );
 }

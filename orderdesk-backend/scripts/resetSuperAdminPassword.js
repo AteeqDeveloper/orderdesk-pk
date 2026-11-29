@@ -3,9 +3,9 @@ import dns from "node:dns";
 dns.setServers(["8.8.8.8", "1.1.1.1"]);
 
 import "../config/loadEnv.js";
-import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import User from "../models/user.js";
+import { hashPassword } from "../utils/password.js";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
@@ -68,7 +68,7 @@ export async function resetExistingSuperAdminPassword({
       );
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await hashPassword(password);
     const update = await User.updateOne(
       {
         _id: user._id,

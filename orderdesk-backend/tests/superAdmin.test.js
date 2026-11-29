@@ -12,6 +12,7 @@ import SuperAdminAuditLog from "../models/SuperAdminAuditLog.js";
 import mongoose from "mongoose";
 import { promoteExistingSuperAdmin } from "../scripts/promoteSuperAdmin.js";
 import { resetExistingSuperAdminPassword } from "../scripts/resetSuperAdminPassword.js";
+import { verifyPassword } from "../utils/password.js";
 import authRoutes from "../routes/authRoutes.js";
 import superAdminRoutes from "../routes/superAdminRoutes.js";
 import superAdminMiddleware from "../middleware/superAdminMiddleware.js";
@@ -316,22 +317,29 @@ test("operator password reset hashes correctly and invalidates sessions", async 
     disconnect: mongoose.disconnect,
     findOne: User.findOne,
     updateOne: User.updateOne,
+    auditCreate: SuperAdminAuditLog.create,
     mongoUri: process.env.MONGO_URI,
+    jwtSecret: process.env.JWT_SECRET,
   };
   t.after(() => {
     mongoose.connect = originals.connect;
     mongoose.disconnect = originals.disconnect;
     User.findOne = originals.findOne;
     User.updateOne = originals.updateOne;
+    SuperAdminAuditLog.create = originals.auditCreate;
     if (originals.mongoUri === undefined) delete process.env.MONGO_URI;
     else process.env.MONGO_URI = originals.mongoUri;
+    if (originals.jwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originals.jwtSecret;
   });
 
   process.env.MONGO_URI = "mongodb://test.invalid/orderdesk";
+  process.env.JWT_SECRET = "test-only-signing-secret";
   const target = {
     _id: "65a000000000000000000011",
     role: "super_admin",
     status: "active",
+    authVersion: 1,
   };
   let selectedEmail;
   let updated;
@@ -340,16 +348,23 @@ test("operator password reset hashes correctly and invalidates sessions", async 
   mongoose.disconnect = async () => {};
   User.findOne = (filter) => {
     selectedEmail = filter.email;
-    return { select: async () => target };
+    return {
+      select: async () =>
+        updated
+          ? { ...target, password: updated[1].$set.password }
+          : target,
+    };
   };
   User.updateOne = async (...args) => {
     updated = args;
     return { modifiedCount: 1 };
   };
+  SuperAdminAuditLog.create = async () => ({});
 
+  const password = "Temporary-Test-Password-123";
   const result = await resetExistingSuperAdminPassword({
     email: "  SuperAdmin@Example.com ",
-    password: "Temporary-Test-Password-123",
+    password,
     confirmation: "RESET_SUPER_ADMIN_PASSWORD",
   });
 
@@ -357,6 +372,28 @@ test("operator password reset hashes correctly and invalidates sessions", async 
   assert.equal(selectedEmail, "superadmin@example.com");
   assert.equal(updated[0]._id, target._id);
   assert.equal(updated[1].$set.password.length > 20, true);
-  assert.equal(await bcrypt.compare("Temporary-Test-Password-123", updated[1].$set.password), true);
   assert.equal(updated[1].$inc.authVersion, 1);
+  assert.equal(
+    await verifyPassword(password, updated[1].$set.password),
+    true
+  );
+
+  const response = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+  await superAdminLogin(
+    { body: { email: " SUPERADMIN@example.com ", password } },
+    response
+  );
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.user.role, "super_admin");
 });

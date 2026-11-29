@@ -1,23 +1,23 @@
 import User from "../models/user.js";
-import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomBytes } from "node:crypto";
 import { JWT_ALGORITHM } from "../config/securityConfig.js";
 import { ensureFreeSubscription } from "../utils/subscriptionService.js";
 import { writeSuperAdminAudit } from "../utils/superAdminAudit.js";
+import { hashPassword, verifyPassword } from "../utils/password.js";
 
 let dummyPasswordHash;
 
 const getDummyPasswordHash = () => {
     if (!dummyPasswordHash) {
-        dummyPasswordHash = bcrypt.hash(randomBytes(32).toString("base64url"), 12);
+        dummyPasswordHash = hashPassword(randomBytes(32).toString("base64url"));
     }
     return dummyPasswordHash;
 };
 
 const compareLoginPassword = async (password, passwordHash) => {
-    if (passwordHash) return bcrypt.compare(password, passwordHash);
-    return bcrypt.compare(password, await getDummyPasswordHash());
+    if (passwordHash) return verifyPassword(password, passwordHash);
+    return verifyPassword(password, await getDummyPasswordHash());
 };
 
 export const initializeAuthSecurity = async () => {
@@ -101,7 +101,7 @@ export const registerUser = async (req, res) => {
         }
 
         // Hash the password before saving
-        const hashedPassword = await bcrypt.hash(password, 12);
+        const hashedPassword = await hashPassword(password);
 
         // Create user
         const user = await User.create({
