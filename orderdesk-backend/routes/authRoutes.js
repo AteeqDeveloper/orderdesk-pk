@@ -3,6 +3,7 @@ import express from "express";
 import {
     registerUser,
     loginUser,
+    logoutUser,
     getMe,
     superAdminLogin,
     superAdminLogout,
@@ -19,6 +20,7 @@ const router = express.Router();
 
 router.post("/register", registerUser);
 router.post("/login", ipLoginLimiter, accountLoginLimiter, loginUser);
+router.post("/logout", authMiddleware, logoutUser);
 router.post(
     "/super-admin/login",
     ipLoginLimiter,

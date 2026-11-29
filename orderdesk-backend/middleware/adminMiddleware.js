@@ -1,6 +1,12 @@
-import superAdminMiddleware from "./superAdminMiddleware.js";
+const adminMiddleware = (req, res, next) => {
+  if (!["admin", "super_admin"].includes(req.user?.role)) {
+    return res.status(403).json({
+      success: false,
+      message: "Admin access required.",
+    });
+  }
 
-const adminMiddleware = (req, res, next) =>
-  superAdminMiddleware(req, res, next);
+  return next();
+};
 
 export default adminMiddleware;

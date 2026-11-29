@@ -252,6 +252,32 @@ export const superAdminLogin = async (req, res) => {
     }
 };
 
+export const logoutUser = async (req, res) => {
+    try {
+        const update = await User.updateOne(
+            { _id: req.user._id },
+            { $inc: { authVersion: 1 } }
+        );
+        if (update.modifiedCount !== 1) {
+            return res.status(401).json({
+                success: false,
+                message: "Session is no longer valid.",
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Signed out successfully.",
+        });
+    } catch (error) {
+        console.error("Logout error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Sign-out could not be completed.",
+        });
+    }
+};
+
 export const superAdminLogout = async (req, res) => {
     try {
         await writeSuperAdminAudit({

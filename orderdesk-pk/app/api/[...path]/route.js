@@ -53,12 +53,6 @@ async function proxyRequest(request, context) {
     maxAge: TOKEN_MAX_AGE,
   };
 
-  if (endpoint === "auth/logout" && request.method === "POST") {
-    const response = NextResponse.json({ success: true });
-    response.cookies.set(TOKEN_COOKIE, "", { ...cookieOptions, maxAge: 0 });
-    return response;
-  }
-
   try {
     const apiUrl = getApiUrl();
     const headers = new Headers();
@@ -172,7 +166,11 @@ async function proxyRequest(request, context) {
       }
     }
 
-    if (endpoint === "auth/super-admin/logout" && upstream.ok) {
+    if (
+      ["auth/logout", "auth/super-admin/logout"].includes(endpoint) &&
+      request.method === "POST" &&
+      upstream.ok
+    ) {
       response.cookies.set(TOKEN_COOKIE, "", { ...cookieOptions, maxAge: 0 });
     }
 

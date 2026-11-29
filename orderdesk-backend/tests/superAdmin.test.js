@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import {
   loginUser,
+  logoutUser,
   superAdminLogin,
 } from "../controllers/authcontroller.js";
 import jwt from "jsonwebtoken";
@@ -16,6 +17,7 @@ import { verifyPassword } from "../utils/password.js";
 import authRoutes from "../routes/authRoutes.js";
 import superAdminRoutes from "../routes/superAdminRoutes.js";
 import superAdminMiddleware from "../middleware/superAdminMiddleware.js";
+import adminMiddleware from "../middleware/adminMiddleware.js";
 import {
   accountLoginLimiter,
   ipLoginLimiter,
@@ -65,6 +67,13 @@ test("Super Admin role middleware rejects business users and accepts Super Admin
   let nextCalled = false;
 
   superAdminMiddleware({ user: { role: "user" } }, response, () => {
+    nextCalled = true;
+  });
+  assert.equal(response.statusCode, 403);
+  assert.equal(nextCalled, false);
+
+  response.statusCode = null;
+  superAdminMiddleware({ user: { role: "admin" } }, response, () => {
     nextCalled = true;
   });
   assert.equal(response.statusCode, 403);
@@ -396,4 +405,117 @@ test("operator password reset hashes correctly and invalidates sessions", async 
   );
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.user.role, "super_admin");
+});
+
+test("Admin middleware allows Admin and Super Admin roles but rejects users", () => {
+  const authorize = (role) => {
+    const response = {
+      statusCode: null,
+      body: null,
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(body) {
+        this.body = body;
+        return this;
+      },
+    };
+    let nextCalled = false;
+
+    adminMiddleware({ user: { role } }, response, () => {
+      nextCalled = true;
+    });
+
+    return { response, nextCalled };
+  };
+
+  assert.equal(authorize("admin").nextCalled, true);
+  assert.equal(authorize("super_admin").nextCalled, true);
+  const userResult = authorize("user");
+  assert.equal(userResult.response.statusCode, 403);
+  assert.equal(userResult.nextCalled, false);
+  assert.equal(authorize(undefined).response.statusCode, 403);
+});
+
+test("normal logout is authenticated and invalidates the existing JWT", async (t) => {
+  const originals = {
+    updateOne: User.updateOne,
+    findById: User.findById,
+    jwtSecret: process.env.JWT_SECRET,
+  };
+  t.after(() => {
+    User.updateOne = originals.updateOne;
+    User.findById = originals.findById;
+    if (originals.jwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originals.jwtSecret;
+  });
+
+  const logoutRoute = authRoutes.stack.find(
+    (layer) => layer.route?.path === "/logout"
+  );
+  assert.ok(logoutRoute);
+  assert.deepEqual(
+    logoutRoute.route.stack.map((layer) => layer.name),
+    ["authMiddleware", "logoutUser"]
+  );
+
+  process.env.JWT_SECRET = "test-only-signing-secret";
+  const userId = "65a000000000000000000012";
+  let authVersion = 0;
+  User.updateOne = async (filter, update) => {
+    assert.equal(filter._id, userId);
+    authVersion += update.$inc.authVersion;
+    return { modifiedCount: 1 };
+  };
+
+  const logoutResponse = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+  await logoutUser({ user: { _id: userId } }, logoutResponse);
+  assert.equal(logoutResponse.statusCode, 200);
+  assert.equal(authVersion, 1);
+
+  User.findById = async () => ({
+    _id: userId,
+    authVersion,
+    status: "active",
+  });
+  const token = jwt.sign(
+    { userId, authVersion: 0 },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h", algorithm: "HS256" }
+  );
+  const authResponse = {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+  let nextCalled = false;
+  await authMiddleware(
+    { headers: { authorization: `Bearer ${token}` } },
+    authResponse,
+    () => {
+      nextCalled = true;
+    }
+  );
+
+  assert.equal(authResponse.statusCode, 401);
+  assert.equal(nextCalled, false);
 });
