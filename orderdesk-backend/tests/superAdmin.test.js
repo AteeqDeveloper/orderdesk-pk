@@ -320,7 +320,7 @@ test("seed promotion rejects absent accounts without assigning a role", async (t
   );
 });
 
-test("operator password reset hashes correctly and invalidates sessions", async (t) => {
+test("operator password reset allows valid Super Admin login and rejects an invalid password", async (t) => {
   const originals = {
     connect: mongoose.connect,
     disconnect: mongoose.disconnect,
@@ -399,6 +399,16 @@ test("operator password reset hashes correctly and invalidates sessions", async 
       return this;
     },
   };
+  await superAdminLogin(
+    { body: { email: " SUPERADMIN@example.com ", password: `${password}wrong` } },
+    response
+  );
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.body.message, "Invalid email or password.");
+  assert.equal(response.body.token, undefined);
+
+  response.statusCode = null;
+  response.body = null;
   await superAdminLogin(
     { body: { email: " SUPERADMIN@example.com ", password } },
     response
